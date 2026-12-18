@@ -161,6 +161,10 @@
 
   function anonAdd(movie) {
     if (!canAnon()) return Promise.reject(new Error('匿名添加还没配置'));
+    /* 同一设备 10 秒内只能提交一次（只防手滑，不是安全措施） */
+    var last = 0;
+    try { last = Number(localStorage.getItem('mv_anon_ts') || 0); } catch (e) {}
+    if (Date.now() - last < 10000) return Promise.reject(new Error('操作太快了，过几秒再试'));
     var payload = { kind: 'movie-add', id: movie.id, title: movie.title, note: movie.note || '' };
     return fetch(ntfyUrl(), {
       method: 'POST',
@@ -168,6 +172,7 @@
       body: JSON.stringify(payload)
     }).then(function (res) {
       if (!res.ok) throw new Error('HTTP ' + res.status);
+      try { localStorage.setItem('mv_anon_ts', String(Date.now())); } catch (e) {}
       return { ok: true };
     });
   }
