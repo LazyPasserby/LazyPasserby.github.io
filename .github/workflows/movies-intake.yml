@@ -1,0 +1,27 @@
+name: 影视名单 · 收匿名添加
+# 浏览器把新片名 POST 到 ntfy.sh 私密话题；这里每 10 分钟拉一次并入 _data/movies.json。
+# 用 GitHub 自带的 GITHUB_TOKEN，不需要额外密钥。PC 关机也照常运行。
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch: {}
+permissions:
+  contents: write
+concurrency:
+  group: movies-intake
+  cancel-in-progress: false
+jobs:
+  intake:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 拉取并合并
+        env:
+          MOVIES_TOPIC: lpass-mv-59b1b4ad752c5b1d
+        run: python3 .github/scripts/movies-intake.py
+      - name: 提交
+        run: |
+          git config user.name 'LazyPasserby'
+          git config user.email '1452838495@qq.com'
+          git add _data/movies.json _data/movies_seen.json
+          if git diff --cached --quiet; then echo 'nothing new'; else git commit -m "movies: anon add $(date -u +%F)" && git push; fi
