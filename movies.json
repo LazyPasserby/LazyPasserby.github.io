@@ -2,4 +2,4 @@
 layout: null
 permalink: /movies/data.json
 ---
-{{ site.data.movies | jsonify | replace: "<", "\u003c" | replace: ">", "\u003e" | replace: "&", "\u0026" }}
+{{ site.data.movies | jsonify | replace: "<", "\\u003c" | replace: ">", "\\u003e" | replace: "&", "\\u0026" }}

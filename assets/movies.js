@@ -70,7 +70,8 @@
 
   /* ---------- 本地数据：先读站点构建出的公开 JSON ---------- */
   function loadPublicData() {
-    var url = (window.location.origin + window.location.pathname).replace(/\/?$/, '/') + 'data/movies.json';
+    var pageDir = window.location.origin + window.location.pathname.replace(/[^\/]*$/, '');
+    var url = pageDir + 'data.json';
     return fetch(url, { cache: 'no-store' }).then(function (res) {
       if (!res.ok) throw new Error('读取公开名单失败（' + res.status + '）');
       return res.json();
