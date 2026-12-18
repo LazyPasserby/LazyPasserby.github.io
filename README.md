@@ -14,6 +14,8 @@
 | `assets/main.scss` | 上面那份的备份，两处内容一致 | 改上面那个时顺手同步 |
 | `_layouts/` | 页面骨架：base 是外壳，home 是首页，post 是文章页，page 是普通页 | 别乱动，改坏了整站变形 |
 | `archive.md` | “全部文章”列表页 | 能 |
+| `movies.md` + `assets/movies.js` | 影视名单页面 | 改样式改 CSS，逻辑在 movies.js |
+| `_data/movies.json` | 影视名单数据 | 页面保存时自动写，也可手动改 |
 | `Gemfile` | 本地预览用的依赖 | 一般不用动 |
 
 ## 怎么发一篇新文章
@@ -54,3 +56,30 @@
     bundle exec jekyll serve
 
 然后打开 <http://127.0.0.1:4000>。
+
+## 影视名单（/movies/）
+
+页面：<https://lazypasserby.github.io/movies/>
+
+- **数据在哪**：仓库里的 `_data/movies.json`，每条记录包含：片名、状态（`watch` 待看 / `watched` 已看）、评分 1–10、排名（数字越小越靠前，可留空）、备注。
+- **谁能改**：只读对所有人开放；**修改必须先在页面上填管理密钥**（GitHub 细粒度令牌），令牌只保存在你这台电脑的浏览器里。陌生人没有令牌，打开页面只能看，没有添加/编辑/删除按钮。
+
+### 怎么建管理密钥（只做一次，免费）
+
+1. 打开 GitHub → 右上角头像 → **Settings** → 左下角 **Developer settings** → **Personal access tokens → Fine-grained tokens** → **Generate new token**
+2. Token name 随便填（比如 `blog-movies`）；Expiration 选 **No expiration**（想更安全就选 90 天，到期换一个）
+3. Repository access 选 **Only select repositories**，只勾 **LazyPasserby/LazyPasserby.github.io**
+4. Permissions → Repository permissions → 找到 **Contents**，设为 **Read and write**（其他都不用动）
+5. 点 **Generate token**，把 `github_pat_` 开头的那串复制下来
+
+回到影视名单页，点「设置管理密钥」，粘贴进去，点「验证并保存」——变成「🔓 管理已解锁」就可以添加/编辑/删除了。
+
+⚠️ 令牌等于钥匙：不要发给别人、不要写进文章里。万一泄露，回 GitHub 把这个令牌撤销（Delete/Revoke）再建一个新的即可。换电脑/换浏览器需要重新填一次。
+
+### 怎么新增一条
+
+点页面里的「＋ 添加 / 编辑」→ 填片名 → 选「未观看 / 已观看」→ 评分、排名、备注想填就填 → 点「保存」。约 1 分钟后 GitHub Pages 重新上线即可在所有人面前看到。
+
+### 不想用网页，直接改文件也行
+
+在 GitHub 网页上打开 `_data/movies.json` 点铅笔编辑，保存即可（格式照抄已有条目）。

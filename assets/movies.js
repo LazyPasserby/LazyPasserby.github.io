@@ -1,0 +1,410 @@
+/* 影视名单 —— 读官方 JSON，登录后通过 GitHub API 写回仓库
+   没填令牌：只能看（只读）
+   填了令牌：能加、改、删（令牌只存在这个浏览器的 localStorage 里） */
+(function () {
+  'use strict';
+
+  var REPO_DEFAULT = 'LazyPasserby/LazyPasserby.github.io';
+  var DATA_PATH = '_data/movies.json';
+  var API = 'https://api.github.com';
+
+  var KEY_REPO = 'mv_repo';
+  var KEY_TOKEN = 'mv_token';
+
+  var state = {
+    movies: [],
+    filter: 'all',
+    sort: 'rank',
+    q: '',
+    editingId: null,
+    sha: null,
+    repo: REPO_DEFAULT,
+    token: ''
+  };
+
+  var $ = function (id) { return document.getElementById(id); };
+  function els() {
+    return {
+      list: $('mv-list'), form: $('mv-form'), editor: $('mv-editor'),
+      title: $('mv-title'), status: $('mv-status'), score: $('mv-score'),
+      rank: $('mv-rank'), note: $('mv-note'), save: $('mv-save'),
+      cancel: $('mv-cancel'), formMsg: $('mv-form-msg'), msg: $('mv-msg'),
+      sort: $('mv-sort'), q: $('mv-q'),
+      authState: $('mv-auth-state'), authToggle: $('mv-auth-toggle'),
+      authPanel: $('mv-auth-panel'), repo: $('mv-repo'), token: $('mv-token'),
+      authSave: $('mv-auth-save'), authClear: $('mv-auth-clear'), authMsg: $('mv-auth-msg')
+    };
+  }
+
+  /* ---------- 小工具 ---------- */
+  function newId() {
+    return 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  }
+
+  function base64Encode(str) {
+    var bytes = new TextEncoder().encode(str);
+    var bin = '';
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+
+  function base64Decode(b64) {
+    var bin = atob(b64.replace(/\s/g, ''));
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function showMsg(msg, kind) {
+    var e = els();
+    if (!e.msg) return;
+    e.msg.textContent = msg || '';
+    e.msg.className = 'mv-msg mv-global' + (kind === 'err' ? ' is-err' : kind === 'ok' ? ' is-ok' : '');
+  }
+
+  /* ---------- 本地数据：先读站点构建出的公开 JSON ---------- */
+  function loadPublicData() {
+    return fetch('data/movies.json', { cache: 'no-store' }).then(function (res) {
+      if (!res.ok) throw new Error('读取公开名单失败（' + res.status + '）');
+      return res.json();
+    }).then(function (json) {
+      state.movies = (json && json.movies) || [];
+      render();
+    }).catch(function (err) {
+      state.movies = [];
+      render();
+      showMsg('新增/修改前请先设置密钥：' + err.message, 'err');
+    });
+  }
+
+  /* ---------- 写回：GitHub 内容接口 ---------- */
+  function ghHeaders() {
+    return {
+      'Authorization': 'Bearer ' + state.token,
+      'Accept': 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'Content-Type': 'application/json'
+    };
+  }
+
+  function getFileSha() {
+    return fetch(API + '/repos/' + state.repo + '/contents/' + DATA_PATH, {
+      headers: ghHeaders(), cache: 'no-store'
+    }).then(function (res) {
+      if (res.status === 404) return null;
+      if (!res.ok) {
+        return res.text().then(function (t) { throw new Error('读取文件信息失败（' + res.status + '）' + t.slice(0, 120)); });
+      }
+      return res.json();
+    }).then(function (j) { return j && j.sha ? j.sha : null; });
+  }
+
+  function saveData() {
+    var data = {
+      updated: new Date().toISOString().slice(0, 10),
+      movies: state.movies
+    };
+    var body = {
+      message: 'movies: update ' + new Date().toISOString().slice(0, 10),
+      content: base64Encode(JSON.stringify(data, null, 2) + '\n')
+    };
+    if (state.sha) body.sha = state.sha;
+
+    return fetch(API + '/repos/' + state.repo + '/contents/' + DATA_PATH, {
+      method: 'PUT',
+      headers: ghHeaders(),
+      body: JSON.stringify(body)
+    }).then(function (res) {
+      if (!res.ok) {
+        return res.text().then(function (t) {
+          throw new Error('保存失败（' + res.status + '）' + t.slice(0, 160));
+        });
+      }
+      return res.json();
+    }).then(function (j) {
+      if (j && j.content && j.content.sha) state.sha = j.content.sha;
+      else getFileSha().then(function (sha) { state.sha = sha; }).catch(function () {});
+    });
+  }
+
+  /* ---------- 排序 / 筛选 ---------- */
+  function filtered() {
+    var out = state.movies.slice();
+    if (state.filter === 'watch') out = out.filter(function (m) { return m.status !== 'watched'; });
+    else if (state.filter === 'watched') out = out.filter(function (m) { return m.status === 'watched'; });
+
+    if (state.q) {
+      var q = state.q.toLowerCase();
+      out = out.filter(function (m) {
+        return (m.title || '').toLowerCase().indexOf(q) >= 0 || (m.note || '').toLowerCase().indexOf(q) >= 0;
+      });
+    }
+
+    function rankVal(m) { return m.rank == null && m.rank !== 0 ? Infinity : Number(m.rank); }
+    function scoreVal(m) { return m.score == null && m.score !== 0 ? -Infinity : Number(m.score); }
+
+    out.sort(function (a, b) {
+      if (state.sort === 'score') {
+        return scoreVal(b) - scoreVal(a) || rankVal(a) - rankVal(b) || (a.title || '').localeCompare(b.title || '');
+      }
+      if (state.sort === 'recent') {
+        return String(b.added || '').localeCompare(String(a.added || '')) || rankVal(a) - rankVal(b);
+      }
+      if (state.sort === 'title') {
+        return (a.title || '').localeCompare(b.title || '');
+      }
+      return rankVal(a) - rankVal(b) || scoreVal(b) - scoreVal(a) || (a.title || '').localeCompare(b.title || '');
+    });
+    return out;
+  }
+
+  /* ---------- 渲染 ---------- */
+  function renderCounts() {
+    var all = state.movies.length;
+    var watched = state.movies.filter(function (m) { return m.status === 'watched'; }).length;
+    var watch = all - watched;
+    var counts = { all: all, watch: watch, watched: watched };
+    var tabs = document.querySelectorAll('.mv-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      var f = tabs[i].getAttribute('data-filter');
+      var n = tabs[i].querySelector('.mv-n');
+      if (n) n.textContent = counts[f] == null ? '' : counts[f];
+      tabs[i].classList.toggle('is-on', f === state.filter);
+    }
+  }
+
+  function render() {
+    var e = els();
+    if (!e.list) return;
+    renderCounts();
+
+    var list = filtered();
+    if (!list.length) {
+      e.list.innerHTML = '<p class="mv-empty">还没有条目。点下面的「＋ 添加 / 编辑」加第一条吧。' +
+        (state.token ? '' : '（没设置密钥也能先看，不能加。）') + '</p>';
+      return;
+    }
+
+    var html = list.map(function (m) {
+      var watched = m.status === 'watched';
+      var rank = m.rank == null ? '' : String(m.rank);
+      var rankClass = 'mv-rank' + (rank === '1' ? ' s1' : rank === '2' ? ' s2' : '') + (rank ? '' : ' none');
+      var rankText = rank ? '#' + esc(rank) : '—';
+      var score = (m.score == null) ? '' : String(m.score);
+      var star = score ? '<span class="mv-star">★ ' + esc(score) + '</span>' : '';
+      var acts = state.token
+        ? '<span class="mv-acts" data-act="edit" data-id="' + esc(m.id) + '"><button type="button" class="mv-mini" data-edit="' + esc(m.id) + '">编辑</button><button type="button" class="mv-mini" data-del="' + esc(m.id) + '">删除</button></span>'
+        : '';
+      return '<div class="mv-row">' +
+        '<span class="mv-rankwrap"><span class="' + rankClass + '">' + rankText + '</span></span>' +
+        '<span class="mv-main">' +
+          '<span class="mv-title' + (watched ? '' : ' is-watch') + '">' + esc(m.title) + '</span>' +
+          (m.note ? '<span class="mv-note">' + esc(m.note) + '</span>' : '') +
+        '</span>' +
+        '<span class="mv-side">' +
+          '<span class="mv-badge ' + (watched ? 'watched' : 'watch') + '">' + (watched ? '已看' : '待看') + '</span>' +
+          star + acts +
+        '</span>' +
+      '</div>';
+    }).join('');
+
+    e.list.innerHTML = html;
+  }
+
+  /* ---------- 表单 ---------- */
+  function editMovie(id) {
+    var m = state.movies.filter(function (x) { return x.id === id; })[0];
+    if (!m) return;
+    var e = els();
+    state.editingId = id;
+    e.title.value = m.title || '';
+    e.status.value = m.status === 'watched' ? 'watched' : 'watch';
+    e.score.value = (m.score == null) ? '' : m.score;
+    e.rank.value = (m.rank == null) ? '' : m.rank;
+    e.note.value = m.note || '';
+    e.save.textContent = '保存修改';
+    e.cancel.hidden = false;
+    e.editor.open = true;
+    e.formMsg.textContent = '正在编辑：' + m.title;
+    e.editor.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  function resetForm() {
+    var e = els();
+    state.editingId = null;
+    e.form.reset();
+    e.status.value = 'watch';
+    e.save.textContent = '保存';
+    e.cancel.hidden = true;
+    e.formMsg.textContent = '';
+  }
+
+  function readForm() {
+    var e = els();
+    var title = e.title.value.trim();
+    if (!title) return { err: '请填写片名' };
+    var score = e.score.value.trim() === '' ? null : Number(e.score.value);
+    if (score !== null && (isNaN(score) || score < 1 || score > 10)) return { err: '评分只能是 1 到 10 之间（可留空）' };
+    var rank = e.rank.value.trim() === '' ? null : Number(e.rank.value);
+    if (rank !== null && (!isFinite(rank) || rank < 1 || Math.floor(rank) !== rank)) return { err: '排名只能填 1、2、3… 这样的整数（可留空）' };
+    return {
+      movie: {
+        title: title,
+        status: e.status.value === 'watched' ? 'watched' : 'watch',
+        score: score,
+        rank: rank,
+        note: e.note.value.trim()
+      }
+    };
+  }
+
+  function onSubmit(ev) {
+    ev.preventDefault();
+    if (!state.token) { showMsg('还没设置管理密钥，只能看。先点下面「设置管理密钥」。', 'err'); return; }
+    var r = readForm();
+    if (r.err) { els().formMsg.textContent = r.err; return; }
+
+    var e = els();
+    e.save.disabled = true;
+
+    if (state.editingId) {
+      var idx = -1;
+      for (var i = 0; i < state.movies.length; i++) if (state.movies[i].id === state.editingId) { idx = i; break; }
+      if (idx >= 0) {
+        var old = state.movies[idx];
+        state.movies[idx] = Object.assign({}, old, r.movie, { id: old.id, added: old.added });
+      }
+    } else {
+      state.movies.push(Object.assign({ id: newId(), added: new Date().toISOString().slice(0, 10) }, r.movie));
+    }
+
+    saveData().then(function () {
+      showMsg('已保存 ✓ 大约 1 分钟后线上生效。', 'ok');
+      resetForm();
+      render();
+    }).catch(function (err) {
+      e.formMsg.textContent = err.message || String(err);
+    }).then(function () {
+      e.save.disabled = false;
+    });
+  }
+
+  function onListClick(ev) {
+    var t = ev.target;
+    if (!(t && t.getAttribute)) return;
+    var id = t.getAttribute('data-edit');
+    if (id) { editMovie(id); return; }
+    id = t.getAttribute('data-del');
+    if (id) {
+      if (!state.token) { showMsg('没设置管理密钥，不能删除。', 'err'); return; }
+      var m = state.movies.filter(function (x) { return x.id === id; })[0];
+      if (!m) return;
+      if (!window.confirm('确定删除「' + m.title + '」吗？')) return;
+      var before = state.movies;
+      state.movies = state.movies.filter(function (x) { return x.id !== id; });
+      saveData().then(function () {
+        showMsg('已删除 ✓', 'ok');
+        render();
+      }).catch(function (err) {
+        state.movies = before;
+        showMsg('删除失败：' + (err.message || err), 'err');
+        render();
+      });
+    }
+  }
+
+  /* ---------- 登录取令牌 ---------- */
+  function updateAuthUI() {
+    var e = els();
+    if (!e.authState) return;
+    if (state.token) {
+      e.authState.textContent = '🔓 管理已解锁（' + state.repo + '）';
+      e.authToggle.textContent = '修改密钥';
+      e.authPanel.hidden = true;
+    } else {
+      e.authState.textContent = '🔒 只读模式（没登录时只能看）';
+      e.authToggle.textContent = '设置管理密钥';
+    }
+    if (e.repo) e.repo.value = state.repo;
+    if (e.token) e.token.value = '';
+  }
+
+  function onAuthSave() {
+    var e = els();
+    var repo = (e.repo.value || '').trim();
+    var token = (e.token.value || '').trim();
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) { e.authMsg.textContent = '仓库格式不对，应该像 LazyPasserby/LazyPasserby.github.io'; e.authMsg.className = 'mv-msg is-err'; return; }
+    if (!token) { e.authMsg.textContent = '请粘贴令牌'; e.authMsg.className = 'mv-msg is-err'; return; }
+    e.authSave.disabled = true;
+    e.authMsg.textContent = '正在验证…';
+
+    var oldRepo = state.repo, oldToken = state.token, oldSha = state.sha;
+    state.repo = repo; state.token = token;
+
+    getFileSha().then(function (sha) {
+      state.sha = sha;
+      localStorage.setItem(KEY_REPO, repo);
+      localStorage.setItem(KEY_TOKEN, token);
+      e.authMsg.textContent = '验证成功 ✓ 已保存到这台设备';
+      e.authMsg.className = 'mv-msg is-ok';
+      updateAuthUI();
+      loadPublicData();
+    }).catch(function (err) {
+      state.repo = oldRepo; state.token = oldToken; state.sha = oldSha;
+      e.authMsg.textContent = '验证失败：' + (err.message || err);
+      e.authMsg.className = 'mv-msg is-err';
+    }).then(function () { e.authSave.disabled = false; });
+  }
+
+  /* ---------- 启动 ---------- */
+  function boot() {
+    var e = els();
+    if (!e.list) return;
+
+    state.repo = localStorage.getItem(KEY_REPO) || REPO_DEFAULT;
+    state.token = localStorage.getItem(KEY_TOKEN) || '';
+    updateAuthUI();
+
+    if (e.q) e.q.addEventListener('input', function () { state.q = e.q.value.trim(); render(); });
+    if (e.sort) e.sort.addEventListener('change', function () { state.sort = e.sort.value; render(); });
+
+    var tabs = document.querySelectorAll('.mv-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      (function (tab) {
+        tab.addEventListener('click', function () {
+          state.filter = tab.getAttribute('data-filter');
+          render();
+        });
+      })(tabs[i]);
+    }
+
+    e.form.addEventListener('submit', onSubmit);
+    if (e.cancel) e.cancel.addEventListener('click', resetForm);
+    e.list.addEventListener('click', onListClick);
+    if (e.authToggle) e.authToggle.addEventListener('click', function () {
+      e.authPanel.hidden = !e.authPanel.hidden;
+      if (!e.authPanel.hidden) { updateAuthUI(); e.authPanel.hidden = false; }
+    });
+    if (e.authSave) e.authSave.addEventListener('click', onAuthSave);
+    if (e.authClear) e.authClear.addEventListener('click', function () {
+      localStorage.removeItem(KEY_TOKEN);
+      state.token = '';
+      state.sha = null;
+      updateAuthUI();
+      e.authMsg.textContent = '已忘记这台设备的密钥';
+      e.authMsg.className = 'mv-msg';
+      render();
+    });
+
+    loadPublicData();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();
