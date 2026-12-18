@@ -132,6 +132,9 @@
     }).then(function (j) {
       if (j && j.content && j.content.sha) state.sha = j.content.sha;
       else getFileSha().then(function (sha) { state.sha = sha; }).catch(function () {});
+    }).catch(function (err) {
+      state.sha = null;
+      throw err;
     });
   }
 
@@ -404,7 +407,17 @@
       render();
     });
 
-    loadPublicData();
+    if (state.token) {
+      getFileSha().then(function (sha) {
+        state.sha = sha;
+        loadPublicData();
+      }).catch(function (err) {
+        showMsg('验证管理密钥失败：' + (err.message || err), 'err');
+        loadPublicData();
+      });
+    } else {
+      loadPublicData();
+    }
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
