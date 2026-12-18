@@ -27,6 +27,9 @@ nav:
   - name: RSS 订阅
     url: /feed.xml
 
+# ===== 影视名单匿名添加接口（Cloudflare Worker 地址；留空 = 只读/要令牌） =====
+movies_api: ""
+
 # ===== 文章链接格式 =====
 permalink: /:year/:month/:title/
 

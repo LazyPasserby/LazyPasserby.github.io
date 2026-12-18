@@ -31,6 +31,20 @@ permalink: /movies/
 
   <details class="mv-editor" id="mv-editor">
     <summary>＋ 添加 / 编辑</summary>
+
+    <div class="mv-anon" id="mv-anon-box" hidden>
+      <div class="mv-anon-head">
+        <b>匿名添加（任何设备都能用，不用密钥）</b>
+        <span class="mv-msg" id="mv-anon-msg"></span>
+      </div>
+      <p class="mv-hint">先在下面「片名」输入想看的名字，点「猜名字」，再从结果里挑一条点「添加」；也可以直接在表格里填完点保存。</p>
+      <div class="mv-anon-row">
+        <input id="mv-guess" class="mv-input" type="text" maxlength="80" placeholder="输入片名，比如：流浪地球" spellcheck="false">
+        <button type="button" class="mv-btn" id="mv-guess-btn">猜名字</button>
+      </div>
+      <div class="mv-guess" id="mv-guesses"></div>
+    </div>
+
     <form id="mv-form" class="mv-form" autocomplete="off">
       <label class="mv-field">
         <span>片名 <em>*</em></span>
@@ -65,11 +79,11 @@ permalink: /movies/
 
   <div class="mv-auth" id="mv-auth">
     <div class="mv-auth-row">
-      <span class="mv-auth-state" id="mv-auth-state">🔒 只读模式（没登录时只能看）</span>
-      <button type="button" class="mv-btn" id="mv-auth-toggle">设置管理密钥</button>
+      <span class="mv-auth-state" id="mv-auth-state">🌐 公开模式：任何设备都能添加</span>
+      <button type="button" class="mv-btn" id="mv-auth-toggle">管理密钥（可选）</button>
     </div>
     <div class="mv-auth-panel" id="mv-auth-panel" hidden>
-      <p class="mv-hint">粘贴你的 GitHub 细粒度令牌（<b>只给你这个仓库的 Contents 读写权限</b>）。令牌只存在<b>你自己的浏览器</b>里，不会上传到别的地方；换电脑要重新填一次。</p>
+      <p class="mv-hint">密钥是可选项：填上后你会看到「删除」「编辑」按钮，能删掉别人乱加的东西。不填也能添加。令牌只存在<b>你自己的浏览器</b>里。</p>
       <label class="mv-field">
         <span>仓库</span>
         <input id="mv-repo" class="mv-input" type="text" value="LazyPasserby/LazyPasserby.github.io" spellcheck="false">
@@ -87,7 +101,8 @@ permalink: /movies/
   </div>
 
   <p class="mv-msg mv-global" id="mv-msg" role="status"></p>
-  <p class="mv-foot">数据存在仓库的 <code>_data/movies.json</code>，保存后 GitHub Pages 约 1 分钟自动重新上线。</p>
+  <script>window.__MV_ANON_API = "{{ site.movies_api | default: '' }}";</script>
+  <p class="mv-foot">数据存在仓库的 <code>_data/movies.json</code>，保存后 GitHub Pages 约 1 分钟自动重新上线。匿名添加会走一个免费转发接口。</p>
 </div>
 
 <script src="{{ '/assets/movies.js' | relative_url }}" defer></script>

@@ -1,0 +1,12 @@
+{
+  // Cloudflare Worker 配置（wrangler deploy 时用）
+  "name": "movies-anon",
+  "main": "worker.js",
+  "compatibility_date": "2026-01-01",
+  "kv_namespaces": [
+    { "binding": "MOVIES", "id": "REPLACE_WITH_YOUR_KV_ID" }
+  ],
+  "triggers": {
+    "crons": ["*/30 * * * *"]
+  }
+}

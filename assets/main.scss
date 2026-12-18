@@ -745,3 +745,16 @@ a { color: inherit; text-decoration: none; }
   .mv-editor > summary { padding: 12px 14px; }
   .mv-auth-panel { padding: 14px; }
 }
+
+/* ---------- 影视名单：匿名添加 / 猜名字 ---------- */
+.mv-anon { margin: 0 18px 6px; padding: 14px 16px; border: 1px dashed var(--line-soft); border-radius: 3px; background: rgba(255,255,255,.35); display: flex; flex-direction: column; gap: 10px; }
+.mv-anon[hidden] { display: none; }
+.mv-anon-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 14px; }
+.mv-anon-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.mv-anon-row .mv-input { flex: 1 1 220px; }
+.mv-guess { display: flex; flex-direction: column; }
+.mv-guess:empty { display: none; }
+.mv-g-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 2px; border-top: 1px solid var(--line-soft); }
+.mv-g-row:first-child { border-top: 0; }
+.mv-g-name { font-size: 15px; font-weight: 600; }
+@media (max-width: 760px) { .mv-anon { margin: 0 14px 6px; padding: 12px; } }

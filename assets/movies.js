@@ -1,6 +1,6 @@
-/* 影视名单 —— 读官方 JSON，登录后通过 GitHub API 写回仓库
-   没填令牌：只能看（只读）
-   填了令牌：能加、改、删（令牌只存在这个浏览器的 localStorage 里） */
+/* 影视名单 —— 读站点生成的公开 JSON；写回有两条路：
+   1) 匿名添加：走运营者在 Cloudflare Worker 上的免费转发接口（任何设备都能用，不用令牌）
+   2) 管理：贴 GitHub 细粒度令牌，可编辑 / 删除（令牌只存在这个浏览器的 localStorage 里） */
 (function () {
   'use strict';
 
@@ -10,6 +10,33 @@
 
   var KEY_REPO = 'mv_repo';
   var KEY_TOKEN = 'mv_token';
+
+  /* 匿名添加接口（Cloudflare Worker 地址，形如 https://movies-proxy.<你的>.workers.dev）。
+     优先读 movies.md 里注入的 window.__MV_ANON_API（来自 _config.yml 的 movies_api）。 */
+  var ANON_API = '';
+
+  var anonOn = true;
+
+  /* 匿名名单（存在 worker 的 KV 里，1 分钟后才写回仓库）——加完立刻能看到 */
+  function anonKey() { return 'mv_anon_v1'; }
+  function loadAnon() {
+    try { return JSON.parse(localStorage.getItem(anonKey()) || '[]') || []; } catch (e) { return []; }
+  }
+  function saveAnon(list) {
+    try { localStorage.setItem(anonKey(), JSON.stringify(list.slice(-50))); } catch (e) {}
+  }
+  function bakeAnon() {
+    var list = loadAnon();
+    var seen = {};
+    state.movies.forEach(function (m) { seen[m.id] = 1; });
+    list.forEach(function (m) { if (!seen[m.id]) state.movies.push(m); });
+  }
+  function refreshStatus() {
+    return fetch(anonUrl() + '/status', { cache: 'no-store' }).then(function (res) { return res.json(); }).then(function (j) {
+      anonOn = !j || j.anon !== false;
+      updateAuthUI();
+    }).catch(function () { /* 接口不通就保持开启 */ });
+  }
 
   var state = {
     movies: [],
@@ -30,6 +57,8 @@
       rank: $('mv-rank'), note: $('mv-note'), save: $('mv-save'),
       cancel: $('mv-cancel'), formMsg: $('mv-form-msg'), msg: $('mv-msg'),
       sort: $('mv-sort'), q: $('mv-q'),
+      anonBox: $('mv-anon-box'), anonMsg: $('mv-anon-msg'),
+      guess: $('mv-guess'), guessBtn: $('mv-guess-btn'), guesses: $('mv-guesses'),
       authState: $('mv-auth-state'), authToggle: $('mv-auth-toggle'),
       authPanel: $('mv-auth-panel'), repo: $('mv-repo'), token: $('mv-token'),
       authSave: $('mv-auth-save'), authClear: $('mv-auth-clear'), authMsg: $('mv-auth-msg')
@@ -48,13 +77,6 @@
     return btoa(bin);
   }
 
-  function base64Decode(b64) {
-    var bin = atob(b64.replace(/\s/g, ''));
-    var bytes = new Uint8Array(bin.length);
-    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return new TextDecoder().decode(bytes);
-  }
-
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -68,7 +90,7 @@
     e.msg.className = 'mv-msg mv-global' + (kind === 'err' ? ' is-err' : kind === 'ok' ? ' is-ok' : '');
   }
 
-  /* ---------- 本地数据：先读站点构建出的公开 JSON ---------- */
+  /* ---------- 读公开数据 ---------- */
   function loadPublicData() {
     var pageDir = window.location.origin + window.location.pathname.replace(/[^\/]*$/, '');
     var url = pageDir + 'data.json';
@@ -85,7 +107,7 @@
     });
   }
 
-  /* ---------- 写回：GitHub 内容接口 ---------- */
+  /* ---------- 管理写回：GitHub 内容接口 ---------- */
   function ghHeaders() {
     return {
       'Authorization': 'Bearer ' + state.token,
@@ -135,6 +157,28 @@
     }).catch(function (err) {
       state.sha = null;
       throw err;
+    });
+  }
+
+  /* ---------- 匿名添加：POST 到免费转发接口 ---------- */
+  function anonUrl() { return String(window.__MV_ANON_API || ANON_API || '').trim().replace(/\/+$/, ''); }
+  function canAnon() { return !!anonUrl(); }
+
+  function anonAdd(movie) {
+    return fetch(anonUrl() + '/add', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(movie)
+    }).then(function (res) {
+      return res.text().then(function (t) {
+        var j = null;
+        try { j = JSON.parse(t); } catch (e) {}
+        if (!res.ok || !j || !j.ok) {
+          var why = (j && j.error) || ('HTTP ' + res.status);
+          throw new Error(why);
+        }
+        return j;
+      });
     });
   }
 
@@ -192,7 +236,7 @@
     var list = filtered();
     if (!list.length) {
       e.list.innerHTML = '<p class="mv-empty">还没有条目。点下面的「＋ 添加 / 编辑」加第一条吧。' +
-        (state.token ? '' : '（没设置密钥也能先看，不能加。）') + '</p>';
+        (canAnon() || state.token ? '' : '（当前没开匿名添加，也没设置密钥，只能看。）') + '</p>';
       return;
     }
 
@@ -254,6 +298,7 @@
     var e = els();
     var title = e.title.value.trim();
     if (!title) return { err: '请填写片名' };
+    if (title.length > 80) return { err: '片名最多 80 个字' };
     var score = e.score.value.trim() === '' ? null : Number(e.score.value);
     if (score !== null && (isNaN(score) || score < 1 || score > 10)) return { err: '评分只能是 1 到 10 之间（可留空）' };
     var rank = e.rank.value.trim() === '' ? null : Number(e.rank.value);
@@ -264,31 +309,45 @@
         status: e.status.value === 'watched' ? 'watched' : 'watch',
         score: score,
         rank: rank,
-        note: e.note.value.trim()
+        note: e.note.value.trim().slice(0, 120)
       }
     };
   }
 
   function onSubmit(ev) {
     ev.preventDefault();
-    if (!state.token) { showMsg('还没设置管理密钥，只能看。先点下面「设置管理密钥」。', 'err'); return; }
     var r = readForm();
     if (r.err) { els().formMsg.textContent = r.err; return; }
 
     var e = els();
     e.save.disabled = true;
 
-    if (state.editingId) {
-      var idx = -1;
-      for (var i = 0; i < state.movies.length; i++) if (state.movies[i].id === state.editingId) { idx = i; break; }
-      if (idx >= 0) {
-        var old = state.movies[idx];
-        state.movies[idx] = Object.assign({}, old, r.movie, { id: old.id, added: old.added });
+    /* 没有令牌：匿名添加；有令牌且没在编辑：仍然走匿名添加，省掉 sha 冲突 */
+    if (!state.token || !state.editingId) {
+      if (!canAnon()) {
+        e.save.disabled = false;
+        showMsg('现在只能看：匿名添加接口还没配置，也没设置管理密钥。', 'err');
+        return;
       }
-    } else {
-      state.movies.push(Object.assign({ id: newId(), added: new Date().toISOString().slice(0, 10) }, r.movie));
+      var movie = Object.assign({ id: newId(), added: new Date().toISOString().slice(0, 10) }, r.movie);
+      anonAdd(movie).then(function (j) {
+        state.movies.push(movie);
+        var al = loadAnon(); al.push(movie); saveAnon(al);
+        showMsg('已添加 ✓ 大约 1 分钟后线上生效。', 'ok');
+        resetForm();
+        render();
+      }).catch(function (err) {
+        e.formMsg.textContent = '添加失败：' + (err.message || err);
+      }).then(function () { e.save.disabled = false; });
+      return;
     }
 
+    var idx = -1;
+    for (var i = 0; i < state.movies.length; i++) if (state.movies[i].id === state.editingId) { idx = i; break; }
+    if (idx >= 0) {
+      var old = state.movies[idx];
+      state.movies[idx] = Object.assign({}, old, r.movie, { id: old.id, added: old.added });
+    }
     saveData().then(function () {
       showMsg('已保存 ✓ 大约 1 分钟后线上生效。', 'ok');
       resetForm();
@@ -324,17 +383,79 @@
     }
   }
 
-  /* ---------- 登录取令牌 ---------- */
+  /* ---------- 猜名字 ---------- */
+  function setAnonMsg(msg, kind) {
+    var e = els();
+    if (!e.anonMsg) return;
+    e.anonMsg.textContent = msg || '';
+    e.anonMsg.className = 'mv-msg' + (kind === 'err' ? ' is-err' : kind === 'ok' ? ' is-ok' : '');
+  }
+
+  function renderGuesses(list) {
+    var box = els().guesses;
+    if (!box) return;
+    if (!list || !list.length) {
+      box.innerHTML = '';
+      return;
+    }
+    box.innerHTML = list.map(function (g) {
+      return '<div class="mv-g-row"><span class="mv-g-name">' + esc(g) + '</span>' +
+        '<button type="button" class="mv-mini" data-pick="' + esc(g) + '">添加</button></div>';
+    }).join('');
+  }
+
+  function doGuess() {
+    var e = els();
+    var name = (e.guess && e.guess.value || '').trim();
+    if (!name) { setAnonMsg('先输入一个片名再猜。', 'err'); return; }
+    if (!canAnon()) { setAnonMsg('匿名添加接口还没配置，先不能猜。', 'err'); return; }
+    setAnonMsg('正在猜…');
+    if (e.guessBtn) e.guessBtn.disabled = true;
+    fetch(anonUrl() + '/guess?name=' + encodeURIComponent(name), { cache: 'no-store' }).then(function (res) {
+      return res.text().then(function (t) {
+        var j = null;
+        try { j = JSON.parse(t); } catch (err) {}
+        if (!res.ok || !j || !j.ok) throw new Error((j && j.error) || ('HTTP ' + res.status));
+        return j;
+      });
+    }).then(function (j) {
+      renderGuesses(j.matches || []);
+      setAnonMsg('猜到了 ' + ((j.matches || []).length) + ' 个名字，点「添加」加进想看名单。', 'ok');
+    }).catch(function (err) {
+      renderGuesses([]);
+      setAnonMsg('猜名字失败：' + (err.message || err), 'err');
+    }).then(function () { if (e.guessBtn) e.guessBtn.disabled = false; });
+  }
+
+  function onGuessesClick(ev) {
+    var t = ev.target;
+    if (!(t && t.getAttribute)) return;
+    var name = t.getAttribute('data-pick');
+    if (!name) return;
+    t.disabled = true;
+    var movie = { id: newId(), added: new Date().toISOString().slice(0, 10), title: name, status: 'watch', score: null, rank: null, note: '' };
+    anonAdd(movie).then(function () {
+      state.movies.push(movie);
+      var al = loadAnon(); al.push(movie); saveAnon(al);
+      setAnonMsg('已添加「' + name + '」✓ 大约 1 分钟后线上生效。', 'ok');
+      render();
+    }).catch(function (err) {
+      setAnonMsg('添加失败：' + (err.message || err), 'err');
+    }).then(function () { t.disabled = false; });
+  }
+
+  /* ---------- 管理密钥 ---------- */
   function updateAuthUI() {
     var e = els();
+    if (e.anonBox) e.anonBox.hidden = !(canAnon() && anonOn);
     if (!e.authState) return;
     if (state.token) {
       e.authState.textContent = '🔓 管理已解锁（' + state.repo + '）';
       e.authToggle.textContent = '修改密钥';
       e.authPanel.hidden = true;
     } else {
-      e.authState.textContent = '🔒 只读模式（没登录时只能看）';
-      e.authToggle.textContent = '设置管理密钥';
+      e.authState.textContent = canAnon() ? '🌐 公开模式：任何设备都能添加' : '🔒 只读模式（只能看）';
+      e.authToggle.textContent = canAnon() ? '管理密钥（可选）' : '设置管理密钥';
     }
     if (e.repo) e.repo.value = state.repo;
     if (e.token) e.token.value = '';
@@ -392,6 +513,10 @@
     e.form.addEventListener('submit', onSubmit);
     if (e.cancel) e.cancel.addEventListener('click', resetForm);
     e.list.addEventListener('click', onListClick);
+    if (e.guessBtn) e.guessBtn.addEventListener('click', doGuess);
+    if (e.guess) e.guess.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); doGuess(); } });
+    if (e.guesses) e.guesses.addEventListener('click', onGuessesClick);
+
     if (e.authToggle) e.authToggle.addEventListener('click', function () {
       e.authPanel.hidden = !e.authPanel.hidden;
       if (!e.authPanel.hidden) { updateAuthUI(); e.authPanel.hidden = false; }
@@ -407,16 +532,18 @@
       render();
     });
 
+    function afterLoad() { bakeAnon(); render(); }
+    refreshStatus();
     if (state.token) {
       getFileSha().then(function (sha) {
         state.sha = sha;
-        loadPublicData();
+        return loadPublicData().then(afterLoad);
       }).catch(function (err) {
         showMsg('验证管理密钥失败：' + (err.message || err), 'err');
-        loadPublicData();
+        return loadPublicData().then(afterLoad);
       });
     } else {
-      loadPublicData();
+      loadPublicData().then(afterLoad);
     }
   }
 
