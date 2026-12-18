@@ -70,7 +70,8 @@
 
   /* ---------- 本地数据：先读站点构建出的公开 JSON ---------- */
   function loadPublicData() {
-    return fetch('data/movies.json', { cache: 'no-store' }).then(function (res) {
+    var url = (window.location.origin + window.location.pathname).replace(/\/?$/, '/') + 'data/movies.json';
+    return fetch(url, { cache: 'no-store' }).then(function (res) {
       if (!res.ok) throw new Error('读取公开名单失败（' + res.status + '）');
       return res.json();
     }).then(function (json) {
@@ -79,7 +80,7 @@
     }).catch(function (err) {
       state.movies = [];
       render();
-      showMsg('新增/修改前请先设置密钥：' + err.message, 'err');
+      showMsg('读取名单失败：' + err.message + '（刷新页面试试）', 'err');
     });
   }
 
