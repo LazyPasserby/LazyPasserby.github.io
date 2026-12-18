@@ -95,6 +95,10 @@ def main():
             f.write('\n')
     with open(SEEN, 'w', encoding='utf-8') as f:
         json.dump(new_seen[-1000:], f, ensure_ascii=False)
+    try:
+        urllib.request.urlopen('https://ntfy.sh/' + TOPIC + '/clear', timeout=15)
+    except Exception:
+        pass
     print('added', added, 'skipped', skipped)
     if added:
         subprocess.run(['git', '-C', ROOT, 'add', '_data/movies.json', '_data/movies_seen.json'], check=False)

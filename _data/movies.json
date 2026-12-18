@@ -1,23 +1,4 @@
 {
-  "updated": "2026-12-18",
-  "movies": [
-    {
-      "id": "test01",
-      "title": "测试电影A",
-      "status": "watch",
-      "score": null,
-      "rank": null,
-      "note": "测试",
-      "added": "2026-12-18"
-    },
-    {
-      "id": "e2e001",
-      "title": "端到端测试片",
-      "status": "watch",
-      "score": null,
-      "rank": null,
-      "note": "",
-      "added": "2026-12-18"
-    }
-  ]
+  "updated": "",
+  "movies": []
 }
