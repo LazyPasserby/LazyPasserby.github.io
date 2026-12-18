@@ -12,12 +12,12 @@
   var KEY_TOKEN = 'mv_token';
 
   /* 匿名添加接口（Cloudflare Worker 地址，形如 https://movies-proxy.<你的>.workers.dev）。
-     优先读 movies.md 里注入的 window.__MV_ANON_API（来自 _config.yml 的 movies_api）。 */
-  var ANON_API = '';
+     优先读 movies.md 里注入的 window.__MV_TOPIC（来自 _config.yml 的 movies_topic）。 */
+  var ANON_TOPIC = '';
 
   var anonOn = true;
 
-  /* 匿名名单（存在 worker 的 KV 里，1 分钟后才写回仓库）——加完立刻能看到 */
+  /* 本机先垫上刚匿名添加的条目（真正进仓库要等收件任务） */
   function anonKey() { return 'mv_anon_v1'; }
   function loadAnon() {
     try { return JSON.parse(localStorage.getItem(anonKey()) || '[]') || []; } catch (e) { return []; }
@@ -30,12 +30,6 @@
     var seen = {};
     state.movies.forEach(function (m) { seen[m.id] = 1; });
     list.forEach(function (m) { if (!seen[m.id]) state.movies.push(m); });
-  }
-  function refreshStatus() {
-    return fetch(anonUrl() + '/status', { cache: 'no-store' }).then(function (res) { return res.json(); }).then(function (j) {
-      anonOn = !j || j.anon !== false;
-      updateAuthUI();
-    }).catch(function () { /* 接口不通就保持开启 */ });
   }
 
   var state = {
@@ -160,27 +154,25 @@
     });
   }
 
-  /* ---------- 匿名添加：POST 到免费转发接口 ---------- */
-  function anonUrl() { return String(window.__MV_ANON_API || ANON_API || '').trim().replace(/\/+$/, ''); }
-  function canAnon() { return !!anonUrl(); }
+  /* ---------- 匿名添加：发到 ntfy.sh 话题（页面不直接写 GitHub） ---------- */
+  function topic() { return String(window.__MV_TOPIC || ANON_TOPIC || '').trim(); }
+  function canAnon() { return !!topic(); }
+  function ntfyUrl() { return 'https://ntfy.sh/' + encodeURIComponent(topic()); }
 
   function anonAdd(movie) {
-    return fetch(anonUrl() + '/add', {
+    if (!canAnon()) return Promise.reject(new Error('匿名添加还没配置'));
+    var payload = { kind: 'movie-add', id: movie.id, title: movie.title, note: movie.note || '' };
+    return fetch(ntfyUrl(), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(movie)
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      body: JSON.stringify(payload)
     }).then(function (res) {
-      return res.text().then(function (t) {
-        var j = null;
-        try { j = JSON.parse(t); } catch (e) {}
-        if (!res.ok || !j || !j.ok) {
-          var why = (j && j.error) || ('HTTP ' + res.status);
-          throw new Error(why);
-        }
-        return j;
-      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return { ok: true };
     });
   }
+
+  function refreshStatus() { anonOn = canAnon(); updateAuthUI(); return Promise.resolve(); }
 
   /* ---------- 排序 / 筛选 ---------- */
   function filtered() {
@@ -333,7 +325,7 @@
       anonAdd(movie).then(function (j) {
         state.movies.push(movie);
         var al = loadAnon(); al.push(movie); saveAnon(al);
-        showMsg('已添加 ✓ 大约 1 分钟后线上生效。', 'ok');
+        showMsg('已添加 ✓ 约 10 分钟内线上生效。', 'ok');
         resetForm();
         render();
       }).catch(function (err) {
@@ -349,7 +341,7 @@
       state.movies[idx] = Object.assign({}, old, r.movie, { id: old.id, added: old.added });
     }
     saveData().then(function () {
-      showMsg('已保存 ✓ 大约 1 分钟后线上生效。', 'ok');
+      showMsg('已保存 ✓ 约 10 分钟内线上生效。', 'ok');
       resetForm();
       render();
     }).catch(function (err) {
@@ -408,23 +400,9 @@
     var e = els();
     var name = (e.guess && e.guess.value || '').trim();
     if (!name) { setAnonMsg('先输入一个片名再猜。', 'err'); return; }
-    if (!canAnon()) { setAnonMsg('匿名添加接口还没配置，先不能猜。', 'err'); return; }
-    setAnonMsg('正在猜…');
-    if (e.guessBtn) e.guessBtn.disabled = true;
-    fetch(anonUrl() + '/guess?name=' + encodeURIComponent(name), { cache: 'no-store' }).then(function (res) {
-      return res.text().then(function (t) {
-        var j = null;
-        try { j = JSON.parse(t); } catch (err) {}
-        if (!res.ok || !j || !j.ok) throw new Error((j && j.error) || ('HTTP ' + res.status));
-        return j;
-      });
-    }).then(function (j) {
-      renderGuesses(j.matches || []);
-      setAnonMsg('猜到了 ' + ((j.matches || []).length) + ' 个名字，点「添加」加进想看名单。', 'ok');
-    }).catch(function (err) {
-      renderGuesses([]);
-      setAnonMsg('猜名字失败：' + (err.message || err), 'err');
-    }).then(function () { if (e.guessBtn) e.guessBtn.disabled = false; });
+    if (!canAnon()) { setAnonMsg('匿名添加还没配置，先不能猜。', 'err'); return; }
+    renderGuesses([name]);
+    setAnonMsg('点「添加」把「' + name + '」加进想看名单。', 'ok');
   }
 
   function onGuessesClick(ev) {
@@ -437,7 +415,7 @@
     anonAdd(movie).then(function () {
       state.movies.push(movie);
       var al = loadAnon(); al.push(movie); saveAnon(al);
-      setAnonMsg('已添加「' + name + '」✓ 大约 1 分钟后线上生效。', 'ok');
+      setAnonMsg('已添加「' + name + '」✓ 约 10 分钟内线上生效。', 'ok');
       render();
     }).catch(function (err) {
       setAnonMsg('添加失败：' + (err.message || err), 'err');

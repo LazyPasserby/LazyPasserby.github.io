@@ -101,7 +101,7 @@ permalink: /movies/
   </div>
 
   <p class="mv-msg mv-global" id="mv-msg" role="status"></p>
-  <script>window.__MV_ANON_API = "{{ site.movies_api | default: '' }}";</script>
+  <script>window.__MV_TOPIC = "{{ site.movies_topic | default: '' }}";</script>
   <p class="mv-foot">数据存在仓库的 <code>_data/movies.json</code>，保存后 GitHub Pages 约 1 分钟自动重新上线。匿名添加会走一个免费转发接口。</p>
 </div>
 
