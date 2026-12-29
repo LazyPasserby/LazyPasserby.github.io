@@ -1,14 +1,4 @@
 {
-  "updated": "2026-12-29",
-  "movies": [
-    {
-      "id": "mmy8whaa9jgwr",
-      "title": "端到端测试-请忽略4520",
-      "status": "watch",
-      "score": null,
-      "rank": null,
-      "note": "",
-      "added": "2026-12-29"
-    }
-  ]
+  "updated": "",
+  "movies": []
 }
