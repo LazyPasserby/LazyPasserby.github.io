@@ -1,5 +1,5 @@
 name: 影视名单 · 收匿名添加
-# 浏览器把新片名 POST 到 ntfy.sh 私密话题；这里每 10 分钟拉一次并入 _data/movies.json。
+# 浏览器把新片名 POST 到公共 ntfy 中继的私密话题；这里每 10 分钟从两个中继各拉一次、合并进 _data/movies.json。
 # 用 GitHub 自带的 GITHUB_TOKEN，不需要额外密钥。PC 关机也照常运行。
 on:
   schedule:
@@ -17,7 +17,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: 拉取并合并
         env:
-          MOVIES_TOPIC: lpass-mv-59b1b4ad752c5b1d
+          MOVIES_TOPIC: lpass-mv-4fc8302ea850e8c1
+          MOVIES_NTFY_HOSTS: https://ntfy.adminforge.de,https://ntfy.mzte.de
         run: python3 .github/scripts/movies-intake.py
       - name: 提交
         run: |

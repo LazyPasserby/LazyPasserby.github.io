@@ -85,7 +85,8 @@
 
 ### 匿名添加是怎么工作的（云端，电脑关机也照常）
 
-页面把新片名发到 ntfy.sh 的一个私密话题（`_config.yml` 的 `movies_topic`），仓库里的 GitHub Action（`.github/workflows/movies-intake.yml`）每 10 分钟在云端拉一次、检查片名后写进 `_data/movies.json` 并推送，GitHub Pages 随后重新生成页面。全程只靠 GitHub 自带的密钥，不需要你注册或操作任何东西，这台电脑关机也不影响。
+页面把新片名发到一个公共消息中继（ntfy 公共服务器）里的私密话题（话题名在 `_config.yml` 的 `movies_topic`，相当于收件箱口令）。因为 ntfy.sh 官方服务器会拦截网页发来的请求，所以改用两个允许网页直接提交的免费公共中继：`ntfy.adminforge.de` 和 `ntfy.mzte.de`，页面提交时先试前者、不通自动换后者。仓库里的 GitHub Action（`.github/workflows/movies-intake.yml`）每 10 分钟在云端把两个中继上的同一话题都拉一遍、检查片名后写进 `_data/movies.json` 并推送，GitHub Pages 随后重新生成页面。全程只靠 GitHub 自带的密钥，不需要你注册或操作任何东西，这台电脑关机也不影响。
+- 这两个中继是志愿者免费提供的公共服务，不是我们自己的服务器；万一哪天它们都停服，添加就会失败（换别的中继即可恢复，联系方式在你的对话里留过）。
 
 - 每天最多收 30 条匿名添加；同一设备 10 秒内只能提交一次（页面端限制）。
 - 想关掉匿名添加：把 `_config.yml` 的 `movies_topic` 清空并推送即可，页面自动变回只读。

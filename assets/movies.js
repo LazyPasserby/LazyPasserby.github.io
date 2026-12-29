@@ -1,5 +1,5 @@
 /* 影视名单 —— 读站点生成的公开 JSON；写回有两条路：
-   1) 匿名添加：走运营者在 Cloudflare Worker 上的免费转发接口（任何设备都能用，不用令牌）
+   1) 匿名添加：发到公共 ntfy 中继的私密话题，由 GitHub Action 每 10 分钟收件（任何设备都能用，不用令牌）
    2) 管理：贴 GitHub 细粒度令牌，可编辑 / 删除（令牌只存在这个浏览器的 localStorage 里） */
 (function () {
   'use strict';
@@ -11,8 +11,7 @@
   var KEY_REPO = 'mv_repo';
   var KEY_TOKEN = 'mv_token';
 
-  /* 匿名添加接口（Cloudflare Worker 地址，形如 https://movies-proxy.<你的>.workers.dev）。
-     优先读 movies.md 里注入的 window.__MV_TOPIC（来自 _config.yml 的 movies_topic）。 */
+  /* 匿名添加话题名：优先读 movies.md 里注入的 window.__MV_TOPIC（来自 _config.yml 的 movies_topic）。 */
   var ANON_TOPIC = '';
 
   var anonOn = true;
@@ -154,10 +153,46 @@
     });
   }
 
-  /* ---------- 匿名添加：发到 ntfy.sh 话题（页面不直接写 GitHub） ---------- */
+  /* ---------- 匿名添加：发到公共 ntfy 中继的私密话题（页面不直接写 GitHub） ----------
+     2026-12 实测 ntfy.sh 会拦浏览器发来的请求（返回 403），所以改用两个允许网页跨域提交的公共实例：
+     先试 adminforge，不通再试 mzte。收件脚本（.github/scripts/movies-intake.py）会把两个实例上的同一话题都读一遍。 */
   function topic() { return String(window.__MV_TOPIC || ANON_TOPIC || '').trim(); }
   function canAnon() { return !!topic(); }
-  function ntfyUrl() { return 'https://ntfy.sh/' + encodeURIComponent(topic()); }
+  var ANON_HOSTS = ['https://ntfy.adminforge.de', 'https://ntfy.mzte.de'];
+  var KEY_ANON_HOST = 'mv_anon_host';
+
+  function anonHosts() {
+    var list = ANON_HOSTS.slice();
+    try {
+      var last = localStorage.getItem(KEY_ANON_HOST);
+      if (last && list.indexOf(last) > 0) { list.splice(list.indexOf(last), 1); list.unshift(last); }
+    } catch (e) {}
+    return list;
+  }
+
+  /* 向一个中继发一次；最多等 12 秒，超时就换下一个 */
+  function postOnce(host, payload) {
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      var timer = setTimeout(function () {
+        if (done) return; done = true;
+        if (ctrl) { try { ctrl.abort(); } catch (e) {} }
+        reject(new Error('超时'));
+      }, 12000);
+      var opt = { method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: JSON.stringify(payload) };
+      if (ctrl) opt.signal = ctrl.signal;
+      fetch(host + '/' + encodeURIComponent(topic()), opt).then(function (res) {
+        if (done) return;
+        done = true; clearTimeout(timer);
+        if (res && res.ok) resolve(res); else reject(new Error('HTTP ' + (res ? res.status : '?')));
+      }, function (err) {
+        if (done) return;
+        done = true; clearTimeout(timer);
+        reject(err);
+      });
+    });
+  }
 
   function anonAdd(movie) {
     if (!canAnon()) return Promise.reject(new Error('匿名添加还没配置'));
@@ -166,15 +201,17 @@
     try { last = Number(localStorage.getItem('mv_anon_ts') || 0); } catch (e) {}
     if (Date.now() - last < 10000) return Promise.reject(new Error('操作太快了，过几秒再试'));
     var payload = { kind: 'movie-add', id: movie.id, title: movie.title, note: movie.note || '' };
-    return fetch(ntfyUrl(), {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-      body: JSON.stringify(payload)
-    }).then(function (res) {
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      try { localStorage.setItem('mv_anon_ts', String(Date.now())); } catch (e) {}
-      return { ok: true };
-    });
+    var hosts = anonHosts();
+    var i = 0;
+    function next() {
+      if (i >= hosts.length) return Promise.reject(new Error('添加服务暂时连不上，请稍后再试'));
+      var host = hosts[i++];
+      return postOnce(host, payload).then(function () {
+        try { localStorage.setItem(KEY_ANON_HOST, host); localStorage.setItem('mv_anon_ts', String(Date.now())); } catch (e) {}
+        return { ok: true };
+      }, function () { return next(); });
+    }
+    return next();
   }
 
   function refreshStatus() { anonOn = canAnon(); updateAuthUI(); return Promise.resolve(); }

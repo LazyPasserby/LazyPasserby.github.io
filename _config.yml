@@ -28,7 +28,8 @@ nav:
     url: /feed.xml
 
 # ===== 影视名单匿名添加（留空 = 只读/要令牌） =====
-movies_topic: "lpass-mv-59b1b4ad752c5b1d"
+# 话题名相当于收件箱口令，别改成好猜的；页面会发到两个公共中继（adminforge / mzte），收件脚本两边都读。
+movies_topic: "lpass-mv-4fc8302ea850e8c1"
 
 # ===== 文章链接格式 =====
 permalink: /:year/:month/:title/
